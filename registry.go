@@ -209,7 +209,19 @@ func Func(contentType, schemaURL string) Renderer {
 		}
 	}
 
+	// "text/foo" is often a legacy spelling of "application/foo" — most
+	// notably text/xml for application/xml (RFC 7303 §B.2 makes them
+	// equivalent, and many servers still label XML that way). When the
+	// text/ form isn't registered but its application/ counterpart is,
+	// route to that renderer instead of the plain-text fallback.
 	if strings.HasPrefix(mediaType, "text/") {
+		canonical := "application/" + mediaType[len("text/"):]
+		registryMu.RLock()
+		f = registryByCT[canonical]
+		registryMu.RUnlock()
+		if f != nil {
+			return f.RendererFor(params, schemaURL)
+		}
 		return Text
 	}
 	return nil

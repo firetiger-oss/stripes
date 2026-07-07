@@ -2,6 +2,7 @@ package stripes_test
 
 import (
 	"io"
+	"reflect"
 	"testing"
 
 	"github.com/firetiger-oss/stripes"
@@ -182,6 +183,48 @@ func TestFuncXPrefixAlias(t *testing.T) {
 			t.Errorf("Func(%q) nil=%v, wantNil=%v", tc.contentType, r == nil, tc.wantNil)
 		}
 	}
+}
+
+// TestFuncTextAlias verifies that a legacy text/FOO media type resolves
+// to a handler registered for application/FOO. The canonical case is
+// text/xml (RFC 7303 §B.2 makes it equivalent to application/xml), still
+// emitted by many servers — e.g. blog.firetiger.com/sitemap.xml is served
+// as "text/xml; charset=utf-8". Unregistered text/* types fall back to the
+// plain-text renderer, so they resolve to a non-nil renderer too; assert on
+// the concrete renderer to tell the XML handler apart from that fallback.
+func TestFuncTextAlias(t *testing.T) {
+	xml := stripes.Func("application/xml", "")
+	text := stripes.Func("text/plain", "")
+
+	cases := []struct {
+		contentType string
+		wantXML     bool
+	}{
+		{"text/xml", true},                // legacy alias → application/xml
+		{"text/xml; charset=utf-8", true}, // alias + params
+		{"application/xml", true},         // direct hit unaffected
+		{"text/plain", false},             // unregistered text/* → Text fallback
+		{"text/not-a-real-type", false},   // no application/ counterpart → Text
+	}
+	for _, tc := range cases {
+		r := stripes.Func(tc.contentType, "")
+		if r == nil {
+			t.Errorf("Func(%q) = nil", tc.contentType)
+			continue
+		}
+		gotXML := renderersEqual(r, xml)
+		if gotXML != tc.wantXML {
+			t.Errorf("Func(%q): routed to XML renderer=%v, want %v", tc.contentType, gotXML, tc.wantXML)
+		}
+		if !tc.wantXML && !renderersEqual(r, text) {
+			t.Errorf("Func(%q): expected the plain-text renderer", tc.contentType)
+		}
+	}
+}
+
+// renderersEqual reports whether two Renderer values are the same function.
+func renderersEqual(a, b stripes.Renderer) bool {
+	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
 func TestFuncSuffixParam(t *testing.T) {
