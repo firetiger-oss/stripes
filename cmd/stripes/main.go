@@ -8,9 +8,10 @@
 // If no file is given, stripes reads from stdin. When multiple files are
 // given, they are rendered back to back, separated by a labeled rule. The
 // pager is selected by --paging: "auto" (default) spawns a pager only if
-// the rendered output is wider or taller than the terminal, or if more than
-// one file is being rendered; "always" forces the pager when stdout is a
-// terminal; "never" always writes directly to stdout.
+// the rendered output would not fit on screen — i.e. its wrapped height
+// exceeds the terminal — or if more than one file is being rendered;
+// "always" forces the pager when stdout is a terminal; "never" always
+// writes directly to stdout.
 package main
 
 import (
@@ -737,8 +738,9 @@ func openEagerPagerSink(cfg *config) (io.Writer, func() error) {
 	return pw, finish
 }
 
-// openAutoPagerSink returns a lazy sink that buffers output until either
-// the rendered width or line count exceeds the terminal, at which point it
+// openAutoPagerSink returns a lazy sink that buffers output until the
+// rendered content no longer fits on screen (measured in wrapping-aware
+// display rows against the terminal height), at which point it
 // transparently switches to the pager. If the threshold is never reached
 // (small output), the buffer is dumped to stdout at finish time.
 func openAutoPagerSink(cfg *config) (io.Writer, func() error) {
@@ -754,18 +756,25 @@ func openAutoPagerSink(cfg *config) (io.Writer, func() error) {
 }
 
 // autoPagerSink decides whether to spawn the pager based on the rendered
-// content. Writes are accumulated in buf until any rendered line is wider
-// than width or the number of completed lines exceeds height. Once that
-// happens (or activatePager is invoked for any other reason) the buffer is
-// flushed to the pager pipe and subsequent writes pass through directly.
+// content. Writes are accumulated in buf until the content no longer fits
+// on screen, at which point the buffer is flushed to the pager pipe and
+// subsequent writes pass through directly.
+//
+// "Fits on screen" is measured in display rows, not logical lines: a line
+// wider than the terminal is not paged on its own, because the terminal
+// wraps it. Instead each logical line counts for the number of screen rows
+// it occupies after wrapping (ceil(width / termWidth)), and the pager is
+// spawned only once that running total exceeds the terminal height. This
+// keeps short-but-wide documents (common in JSON/XML with long string
+// values) on stdout when they still fit vertically.
 type autoPagerSink struct {
 	cfg    *config
 	width  int
 	height int
 
-	buf   bytes.Buffer // pending bytes while the decision is still open
-	line  bytes.Buffer // current incomplete line being measured
-	lines int          // completed lines so far
+	buf  bytes.Buffer // pending bytes while the decision is still open
+	line bytes.Buffer // current incomplete line being measured
+	rows int          // display rows consumed so far (wrapping-aware)
 
 	decided bool      // true once we've committed to a destination
 	out     io.Writer // destination after decided == true
@@ -790,18 +799,24 @@ func (s *autoPagerSink) Write(p []byte) (int, error) {
 		if n := len(bs); n > 0 && bs[n-1] == '\n' {
 			bs = bs[:n-1]
 		}
-		if ansi.StringWidth(string(bs)) > s.width {
-			s.activatePager()
-			return len(p), nil
-		}
+		s.rows += wrappedRows(ansi.StringWidth(string(bs)), s.width)
 		s.line.Reset()
-		s.lines++
-		if s.lines > s.height {
+		if s.rows > s.height {
 			s.activatePager()
 			return len(p), nil
 		}
 	}
 	return len(p), nil
+}
+
+// wrappedRows reports how many terminal rows a line of the given display
+// width occupies when soft-wrapped at termWidth columns. An empty line
+// still occupies one row.
+func wrappedRows(lineWidth, termWidth int) int {
+	if termWidth <= 0 || lineWidth <= termWidth {
+		return 1
+	}
+	return (lineWidth + termWidth - 1) / termWidth
 }
 
 // activatePager commits the sink to paging: spawns the pager, replays the
