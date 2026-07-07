@@ -32,6 +32,26 @@ func TestAnyImageInputByExtension(t *testing.T) {
 	}
 }
 
+func TestWrappedRows(t *testing.T) {
+	cases := []struct {
+		lineWidth, termWidth, want int
+	}{
+		{0, 80, 1},   // empty line still occupies a row
+		{1, 80, 1},   // narrow line
+		{80, 80, 1},  // exactly full width, no wrap
+		{81, 80, 2},  // one cell over → two rows
+		{160, 80, 2}, // exactly two full rows
+		{161, 80, 3}, // spills into a third row
+		{1000, 40, 25},
+		{50, 0, 1}, // defensive: non-positive width never divides by zero
+	}
+	for _, tc := range cases {
+		if got := wrappedRows(tc.lineWidth, tc.termWidth); got != tc.want {
+			t.Errorf("wrappedRows(%d, %d) = %d, want %d", tc.lineWidth, tc.termWidth, got, tc.want)
+		}
+	}
+}
+
 func TestAnyImageInputByContentType(t *testing.T) {
 	cfg := &config{contentType: "image/png"}
 	if !anyImageInput(cfg, nil) {

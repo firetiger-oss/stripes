@@ -146,13 +146,15 @@ func TestPagingAutoTallContentPages(t *testing.T) {
 	}
 }
 
-func TestPagingAutoWideContentPages(t *testing.T) {
+func TestPagingAutoWideButShortNoPager(t *testing.T) {
 	bin := stripesBin(t)
 	binDir := filepath.Dir(bin)
 	logPath := filepath.Join(t.TempDir(), "pager.log")
 
-	// Use a string value wider than 40 cells. The rendered "key": "value"
-	// line will exceed the 40-column PTY width and trigger paging.
+	// A string value wider than the 40-column PTY. The rendered line
+	// exceeds the terminal width but wraps into only a couple of rows,
+	// well under the 24-row height — so it should NOT page. This is the
+	// common JSON/XML case: long values, few logical lines.
 	long := strings.Repeat("x", 80)
 	input := `{"k":"` + long + `"}`
 
@@ -162,9 +164,31 @@ func TestPagingAutoWideContentPages(t *testing.T) {
 
 	_ = runOnPTY(t, cmd, 24, 40)
 
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Errorf("expected no pager log (wide-but-short content shouldn't page); err=%v", err)
+	}
+}
+
+func TestPagingAutoWideWrappingPastHeightPages(t *testing.T) {
+	bin := stripesBin(t)
+	binDir := filepath.Dir(bin)
+	logPath := filepath.Join(t.TempDir(), "pager.log")
+
+	// A single logical line so wide it soft-wraps past the terminal
+	// height: ~1000 cells on a 40-column PTY wraps to ~25 rows, over the
+	// 10-row height, so paging is triggered by the wrapped height.
+	long := strings.Repeat("x", 1000)
+	input := `{"k":"` + long + `"}`
+
+	cmd := exec.Command(bin, "--color=never", "--paging=auto")
+	cmd.Env = stubPagerEnv(binDir, logPath)
+	cmd.Stdin = strings.NewReader(input)
+
+	_ = runOnPTY(t, cmd, 10, 40)
+
 	data, err := os.ReadFile(logPath)
 	if err != nil {
-		t.Fatalf("pager log not written (wide content should have triggered paging): %v", err)
+		t.Fatalf("pager log not written (content wrapping past height should page): %v", err)
 	}
 	if !bytes.Contains(data, []byte("stub-pager")) {
 		t.Errorf("pager log doesn't reference stub-pager: %q", data)
