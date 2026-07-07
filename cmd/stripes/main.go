@@ -772,9 +772,9 @@ type autoPagerSink struct {
 	width  int
 	height int
 
-	buf   bytes.Buffer // pending bytes while the decision is still open
-	line  bytes.Buffer // current incomplete line being measured
-	rows  int          // display rows consumed so far (wrapping-aware)
+	buf  bytes.Buffer // pending bytes while the decision is still open
+	line bytes.Buffer // current incomplete line being measured
+	rows int          // display rows consumed so far (wrapping-aware)
 
 	decided bool      // true once we've committed to a destination
 	out     io.Writer // destination after decided == true
